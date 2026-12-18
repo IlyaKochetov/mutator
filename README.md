@@ -1,8 +1,8 @@
 # mutator
 
-Mutation testing for Clojure, Java, Go, TypeScript, Rust, Python, and Swift. One run detects the language of each source file, applies that language's mutation rules, and writes the snapshot [uml-viewer](https://github.com/unclebob/uml-viewer) already reads.
+Mutation testing for Clojure, Java, Go, TypeScript, Rust, Python, Swift, PHP, and PostgreSQL. One run detects the language of each source file, applies that language's mutation rules, and writes the snapshot [uml-viewer](https://github.com/unclebob/uml-viewer) already reads.
 
-Clojure follows [clj-mutate](https://github.com/unclebob/clj-mutate). Go follows [mutate4go](https://github.com/unclebob/mutate4go). Java follows [mutate4java](https://github.com/unclebob/mutate4java). TypeScript, Rust, and Python use the same decisions as Java, spelled in that language. Function names and namespaces come from [crapper](https://github.com/unclebob/crapper), which is what uml-viewer joins to `.metrics/crap.edn`.
+Clojure follows [clj-mutate](https://github.com/unclebob/clj-mutate). Go follows [mutate4go](https://github.com/unclebob/mutate4go). Java follows [mutate4java](https://github.com/unclebob/mutate4java). TypeScript, Rust, and Python use the same decisions as Java, spelled in that language. Function names and namespaces come from [crapper](https://github.com/IlyaKochetov/crapper), which is what uml-viewer joins to `.metrics/crap.edn`.
 
 A mutant is killed when the tests fail or time out. It survives when the tests still pass. A worker that cannot run the tests on the unmutated source is not a kill. That run stops the way a failed baseline does, and the snapshot is left as it was. A site on a line the coverage report does not hit is uncovered and is not run. The score uml-viewer paints is killed / (killed + survived).
 
@@ -32,6 +32,56 @@ The first run of a tree executes every covered mutant. Start with the file you a
 Once a snapshot exists, the next run is differential. It reruns survivors and every site in a function whose text changed. Killed mutants in an unchanged function stay killed. `--since-last-run` is that same selection. `--mutate-all` ignores it.
 
 Exit `0` when every executed mutant was killed. Exit `2` when the baseline tests fail, or the unmutated worker cannot run them. Exit `3` when a mutant survives. A failed baseline does not rewrite the snapshot.
+
+## PHP, Drupal and PostgreSQL
+
+Use [this Crapper fork](https://github.com/IlyaKochetov/crapper) alongside Mutator.
+For an existing virtual environment, refresh the parsers with `.venv/bin/python -m pip install -e .`.
+
+```sh
+./mutator --root /path/to/project --scan --no-coverage web/modules/custom db
+./mutator --root /path/to/project --no-coverage --max-workers 1 web/modules/custom/demo
+./mutator --root /path/to/project --use-existing-coverage src
+```
+
+PHP scans functions and methods in `.php`, `.module`, `.install`, `.inc`, `.theme`,
+`.profile` and `.engine`. PHP and SQL both skip nested test and tests directories.
+PHP coverage uses PHPUnit Clover XML under `target/coverage/` or `coverage/`
+(`clover.xml`), then LCOV. Use `--no-coverage` without a coverage driver.
+For a custom Drupal bootstrap, pass a worker-relative command such as
+`--test-command 'php vendor/bin/phpunit -c web/core/phpunit.xml.dist web/modules/custom/demo/tests'`.
+
+PostgreSQL scans `.sql`, `.psql` and `.pgsql` offline. It recognizes queries,
+views, materialized views, SQL and PL/pgSQL routines and DO blocks.
+Use dollar quotes for routine bodies. Escaped bodies without a verbatim source
+mapping, dynamic SQL strings and psql backslash commands are outside the scanner.
+
+SQL execution requires an explicit test command. **Use a disposable test database.**
+Each run must load the worker's file using a relative path, assert the result,
+exit nonzero on failure and reset state. For example, given a file defining
+`public.positive(integer)`, put this in `tests/positive.sql`:
+
+```sql
+BEGIN;
+\i db/positive.sql
+DO $$
+BEGIN
+  IF public.positive(0) IS DISTINCT FROM false OR public.positive(1) IS DISTINCT FROM true THEN
+    RAISE EXCEPTION 'positive failed';
+  END IF;
+END $$;
+ROLLBACK;
+```
+
+```sh
+./mutator --root /path/to/project --test-command \
+  'psql -X -v ON_ERROR_STOP=1 -d mutator_test -f tests/positive.sql' db/positive.sql
+```
+
+SQL defaults to one worker and runs all sites unless you request coverage
+with `--use-existing-coverage` or `--coverage-command` (LCOV). Use separate
+runs for different test commands. In mixed runs without a test command SQL
+files are skipped with a warning.
 
 ## Workers
 
@@ -85,6 +135,8 @@ uml-viewer loads every `*.edn` file under `.metrics/mutate`. Each file is one na
 | TypeScript | the dotted module path, or `module.Class` | the function or method name |
 | Rust | `crate::module`, or `crate::module::Type` | the function or method name |
 | Python | the dotted module path, or `module.Class` | the function or method name |
+| PHP | Qualified class or namespace, or dotted file path | Method or function |
+| PostgreSQL | Schema, or dotted file path | Routine, view, or numbered query / DO block |
 | Swift | the module, or `Module.Type` | the function, method, initializer, or stored closure |
 
 `defn-` is Clojure's private form. Elsewhere a private method, an unexported Go function, a Python name that starts with `_`, a Rust function that is not `pub`, a TypeScript `private` / `#` name, or a Swift `private` / `fileprivate` declaration uses `defn-/`. A closure that crapper does not report as its own entry, including a closure stored in a local `let`, is attributed to the enclosing function.
@@ -101,6 +153,8 @@ Tokens inside strings, comments, and quoted Clojure forms are left alone. A repl
 | TypeScript | the Java set, plus `===`/`!==`, `??` to `||`, and `?.` to `.`. A call or index drops `?.` (`a?.()` becomes `a()`). `.js`, `.jsx`, `.mjs`, and `.cjs` use these rules. |
 | Rust | the Java set (`&&`/`||`, `!`, unary `-`). |
 | Python | the Java set, spelled `and`/`or`, `not`, and `True`/`False`. |
+| PHP | Comparisons including strict equality, arithmetic, Boolean and logical operators, null-safe access, null coalescing, unary negation and zero/one. |
+| PostgreSQL | Comparison boundaries, equality, arithmetic, AND/OR, Boolean literals and zero/one. |
 | Swift | the Java set, plus `===`/`!==` and `??` to `||`. A boolean condition of `if`, `guard`, `while`, or `repeat-while` is wrapped in `!()`. Comma-separated conditions are each negated. A `let` or `var` binding is not. Logical `!` and unary `-` are deleted. Force-unwrap `!` is left alone. Statements and `return`s are not deleted; the other languages do not delete them either. |
 
 Swift does not mutate `?.`. The `?` on an optional type is not an operator. `if case` is not split by the grammar crapper uses, so that statement contributes no sites.
@@ -117,6 +171,8 @@ The baseline command has to pass before any mutant runs. A mutant's timeout is t
 | TypeScript | `npm test` | nearest `package.json` |
 | Rust | `cargo test` | nearest `Cargo.toml` |
 | Python | the project's `.venv` or `venv` Python running `pytest`, or `unittest discover` | nearest project file |
+| PHP | Composer PHPUnit or phpunit on PATH | Nearest PHPUnit config or project |
+| PostgreSQL | Explicit `--test-command` | Project root |
 | Swift | `swift test` when a `Package.swift` contains the file. Otherwise `xcodebuild test` for the nearest `.xcworkspace` or `.xcodeproj` | the package directory, or the directory that holds the Xcode project |
 
 `--xcode-scheme` sets the Xcode scheme. Without it, the run uses the first shared scheme, or the project name when the project has no shared scheme. `--xcode-destination` is the `xcodebuild -destination` value, passed as one argument. An iOS run needs it, for example `platform=iOS Simulator,name=iPhone 16`. iOS and Xcode tests run only on a Mac with Xcode. A file inside a SwiftPM package is tested with `swift test` even when an Xcode project is also in the tree.

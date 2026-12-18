@@ -23,7 +23,7 @@ def ensure_crapper():
         if not (sibling / "crapper").is_dir():
             raise ImportError(
                 "crapper is not installed and was not found at "
-                f"{sibling}. Clone github.com/unclebob/crapper next to mutator."
+                f"{sibling}. Clone github.com/IlyaKochetov/crapper next to mutator."
             ) from None
         sys.path.insert(0, str(sibling))
         import crapper

@@ -358,6 +358,21 @@ def _visit_leaf(node, data: bytes, language: str, found: list[RawSite]) -> None:
     # checks are independent. `0` is a child of `a > 0`, not an operator.
     token = _text(data, node)
     parent = _parent_type(node)
+    if language == "swift" and parent == "bang" and token == "!":
+        parent = _parent_type(node.parent)
+    if language == "php":
+        if node.type == "boolean":
+            _add(found, node, token, _BOOLEANS[token.lower()], "boolean")
+            return
+        if parent == "unary_op_expression":
+            parent = "unary_expression"
+        if parent == "binary_expression" and token.lower() in {"and", "or", "??", "<>"}:
+            replacement = {"and": "or", "or": "and", "??": "?:", "<>": "=="}[token.lower()]
+            _add(found, node, token, replacement, "equality" if token == "<>" else "logical")
+            return
+        if token == "?->" and parent.startswith("nullsafe_member_"):
+            _add(found, node, token, "->", "optional")
+            return
     _visit_binary(node, token, parent, language, found)
     _visit_optional(node, token, language, found)
     _visit_not(node, token, parent, found)
@@ -422,13 +437,43 @@ def _visit(node, data: bytes, language: str, found: list[RawSite]) -> None:
     stack = [node]
     while stack:
         current = stack.pop()
+        if language == "php" and current.type in {
+            "string", "encapsed_string", "heredoc", "nowdoc", "attribute_list",
+            "formal_parameters", "anonymous_class", "function_definition",
+        }:
+            continue
         _visit_node(current, data, language, found)
         stack.extend(reversed(current.children))
+
+
+def _php_sites(source: str) -> list[RawSite]:
+    import tree_sitter_php
+    from tree_sitter import Language, Parser
+
+    data = source.encode("utf-8")
+    tree = Parser(Language(tree_sitter_php.language_php())).parse(data)
+    found = []
+    stack = [tree.root_node]
+    while stack:
+        node = stack.pop()
+        if node.type in {"function_definition", "method_declaration"}:
+            body = node.child_by_field_name("body")
+            if body is not None:
+                _visit(body, data, "php", found)
+        elif node.type not in {"anonymous_class", "anonymous_function", "arrow_function"}:
+            stack.extend(reversed(node.named_children))
+    return found
 
 
 def discover_raw(source: str, language: str, path: str) -> list[RawSite]:
     """Mutation sites in source order. Offsets are UTF-8 byte offsets."""
 
+    if language == "sql":
+        from mutator.postgres import sql_sites
+
+        return sql_sites(source)
+    if language == "php":
+        return _php_sites(source)
     crapper = ensure_crapper()
     data = source.encode("utf-8")
     grammar = _grammar(language, path)

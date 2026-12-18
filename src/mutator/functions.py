@@ -56,6 +56,8 @@ def is_private(language: str, name: str, source: str, start: int, end: int) -> b
     header = _header(source, start, end)
     if language == "clojure":
         return bool(re.match(r"\(defn-", header))
+    if language == "php":
+        return bool(re.search(r"\bprivate\b", header.split("function", 1)[0], re.I))
     if language == "java":
         return bool(re.search(r"\bprivate\b", header))
     if language == "go":
@@ -113,10 +115,14 @@ def project_functions(source: str, path: Path, root: Path):
     language = crapper.discover.language_of(path)
     if language is None:
         return []
+    filename = path.resolve()
+    # Global PHP hooks and standalone SQL statements use a project-relative namespace.
+    if language in {"php", "sql"} and filename.is_relative_to(root.resolve()):
+        filename = filename.relative_to(root.resolve())
     return crapper.languages.functions_in_file(
         language,
         source,
-        path.resolve().as_posix(),
+        filename.as_posix(),
         root.resolve().as_posix(),
     )
 

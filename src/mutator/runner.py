@@ -219,6 +219,23 @@ def _rust_plan(root: Path, source: Path) -> tuple[Command, Path]:
     return ["cargo", "test"], directory
 
 
+def _php_plan(root: Path, source: Path) -> tuple[Command, Path]:
+    """Prefer a local PHPUnit config over a nested package without a test suite."""
+    source = source.resolve()
+    directory = next(
+        (folder for folder in source.parents if folder.is_relative_to(root)
+         and any((folder / name).is_file() for name in ("phpunit.xml", "phpunit.xml.dist"))),
+        None,
+    )
+    if directory is None:
+        directory = nearest(source, "vendor/bin/phpunit", root) or root
+    project = nearest(directory, "vendor/bin/phpunit", root)
+    if project is None:
+        return ["phpunit", "--do-not-cache-result"], directory
+    executable = os.path.relpath(project / "vendor/bin/phpunit", directory)
+    return ["php", executable, "--do-not-cache-result"], directory
+
+
 def _python_plan(root: Path, source: Path) -> tuple[Command, Path]:
     directory = _nearest_marker(source, root, ("pyproject.toml", "pytest.ini", "setup.cfg"))
     return _python_command(directory), directory
@@ -286,6 +303,7 @@ _PLANS = {
     "typescript": _typescript_plan,
     "rust": _rust_plan,
     "python": _python_plan,
+    "php": _php_plan,
 }
 
 

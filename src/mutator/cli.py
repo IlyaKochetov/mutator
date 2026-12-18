@@ -68,7 +68,8 @@ def _test_directory_text() -> str:
 HELP = f"""\
 Usage: mutator [options] [path-or-filter ...]
 
-Discover mutation sites in Clojure, Java, Go, TypeScript, Rust, Python, and Swift,
+Discover mutation sites in Clojure, Java, Go, TypeScript, Rust, Python, Swift,
+PHP (including Drupal), and PostgreSQL (.sql .psql .pgsql),
 run the project's tests against each one, and write `.metrics/mutate` for
 uml-viewer. Namespaces and function names are the ones crapper writes into
 `.metrics/crap.edn`.
@@ -153,6 +154,10 @@ Coverage, when it is produced, uses the same commands as crapper:
   TypeScript   npm run coverage, Vitest, or c8
   Rust         cargo llvm-cov or cargo tarpaulin
   Python       coverage.py LCOV
+  PHP          PHPUnit Clover XML, falling back to LCOV
+  PostgreSQL   --scan works offline. To run mutants supply --test-command
+               using an isolated test database and worker-relative paths.
+               All sites run unless an explicit coverage report is requested.
   Swift        swift test --enable-code-coverage, then llvm-cov JSON;
                or xcodebuild test and xcrun xccov view --report --json
 
@@ -480,8 +485,16 @@ def _prepare_coverage(options: Options, root: Path, files: list[Path]) -> int:
     return 0
 
 
-def _coverage_for(options: Options, root: Path, path: Path) -> set[int] | None:
+def _ignore_coverage(options: Options, path: Path) -> bool:
     if options.no_coverage:
+        return True
+    if options.use_existing_coverage or options.coverage_command:
+        return False
+    return ensure_crapper().discover.language_of(path) == "sql"
+
+
+def _coverage_for(options: Options, root: Path, path: Path) -> set[int] | None:
+    if _ignore_coverage(options, path):
         return None
     crapper = ensure_crapper()
     language = crapper.discover.language_of(path)
@@ -517,7 +530,7 @@ def _scan(options: Options, root: Path, files: list[Path]) -> int:
                 path,
                 root,
                 covered_lines=_coverage_for(options, root, path),
-                ignore_coverage=options.no_coverage,
+                ignore_coverage=_ignore_coverage(options, path),
                 lines=options.lines,
             ),
             end="",
@@ -561,14 +574,16 @@ def _mutate_files(options: Options, root: Path, files: list[Path]) -> int:
             root,
             runner=runner,
             covered_lines=_coverage_for(options, root, path),
-            ignore_coverage=options.no_coverage,
+            ignore_coverage=_ignore_coverage(options, path),
             mutate_all=options.mutate_all,
             lines=options.lines,
             test_command=options.test_command,
             timeout_factor=options.timeout_factor,
             mutation_warning=options.mutation_warning,
             baselines=baselines,
-            max_workers=options.max_workers,
+            max_workers=options.max_workers or (
+                1 if ensure_crapper().discover.language_of(path) == "sql" else None
+            ),
             xcode_scheme=options.xcode_scheme,
             xcode_destination=options.xcode_destination,
         )
@@ -601,6 +616,15 @@ def run(argv: list[str] | None = None) -> int:
     if not files:
         print("No source files to mutate.")
         return 0
+    if not options.scan and not options.test_command:
+        discover = ensure_crapper().discover
+        other = [path for path in files if discover.language_of(path) != "sql"]
+        if len(other) != len(files):
+            print("Skipping PostgreSQL. Supply --test-command with an isolated test "
+                  "database or use --scan.", file=sys.stderr)
+            if not other:
+                return 1
+            files = other
     if not options.scan:
         _restore(root)
     coverage = _prepare_coverage(options, root, files)

@@ -258,6 +258,13 @@ def covered_lines(root: Path, source_path: Path, language: str) -> set[int] | No
         return _go_lines(root, bundle.go_profile, path)
     if language == "swift":
         return _swift_lines(bundle, path)
+    if language == "php":
+        relative = source_path.resolve().relative_to(root.resolve()).as_posix()
+        lines = _lookup(bundle.clover, path)
+        if lines is None:
+            lines = _lookup(bundle.clover, relative)
+        if lines is not None:
+            return _covered_from_pairs(lines)
     if language == "clojure":
         html = _covered_from_pairs(_lookup(bundle.form_html, path))
         if html is not None:

@@ -309,7 +309,10 @@ def _copy_importer(worker: Path, root: Path, relative: str) -> None:
         destination.unlink()
     elif destination.exists():
         return
-    destination.write_bytes((root / relative).read_bytes())
+    source = root / relative
+    destination.write_bytes(source.read_bytes())
+    if source.stat().st_mode & 0o111:
+        destination.chmod(0o755)
 
 
 def _overlay(worker: Path, root: Path, relative: str, original: bytes) -> None:
@@ -324,12 +327,42 @@ def _overlay(worker: Path, root: Path, relative: str, original: bytes) -> None:
     destination.write_bytes(original)
 
 
+def _php_importers(root: Path, relative: str) -> set[str]:
+    """Keep Composer and test bootstraps relative to the private worker tree.
+
+    PHP resolves __DIR__ through symlinks. Composer derives its project root
+    from vendor/composer, so linking that directory bypasses the mutant.
+    """
+    copies = set()
+    for folder in (root / relative).parents:
+        if not folder.is_relative_to(root):
+            break
+        for pattern in (
+            "phpunit.xml", "phpunit.xml.dist", "autoload.php", "bootstrap.php",
+            "vendor/autoload.php", "vendor/composer/*.php", "vendor/bin/phpunit",
+            "vendor/phpunit/phpunit/phpunit", "tests/**/*.php", "Tests/**/*.php",
+        ):
+            for path in folder.glob(pattern):
+                if path.is_file():
+                    copies.add(path.relative_to(root).as_posix())
+    copies.discard(relative)
+    return copies
+
+
 def create_workers(
     base: Path, root: Path, relative: str, original: bytes, count: int
 ) -> list[Path]:
     created = []
     first = relative.split("/", 1)[0]
-    importers = importers_of(root, relative)
+    from mutator.crapper_link import ensure_crapper
+
+    language = ensure_crapper().discover.language_of(relative)
+    if language == "php":
+        importers = _php_importers(root, relative)
+    elif language == "sql":
+        importers = set()
+    else:
+        importers = importers_of(root, relative)
     for index in range(count):
         worker = base / f"worker-{index}"
         worker.mkdir(parents=True, exist_ok=True)
