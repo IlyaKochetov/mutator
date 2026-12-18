@@ -1,6 +1,15 @@
 # mutator
 
-Mutation testing for Clojure, Java, Go, TypeScript, Rust, Python, Swift, PHP, and PostgreSQL. One run detects the language of each source file, applies that language's mutation rules, and writes the snapshot [uml-viewer](https://github.com/unclebob/uml-viewer) already reads.
+**Fork of [unclebob/mutator](https://github.com/unclebob/mutator)** with added support for PHP, Drupal and PostgreSQL.
+
+- **PHP and Drupal** — Mutates functions, methods and hooks, including strict comparisons and null-safe calls. Runs PHPUnit and reads Clover or LCOV coverage.
+- **PostgreSQL** — Finds mutation sites in queries, views and SQL or PL/pgSQL routines offline. Running SQL mutations requires `--test-command` and a disposable test database.
+
+Use the [Crapper fork](https://github.com/IlyaKochetov/crapper) for matching function names. [See setup and examples](#php-drupal-and-postgresql).
+
+## Overview
+
+Mutation testing for Clojure, Java, Go, TypeScript, Rust, Python, Swift, PHP, and PostgreSQL. One run detects the language of each source file, applies that language's mutation rules, and writes the snapshot [uml-viewer](https://github.com/IlyaKochetov/uml-viewer) already reads.
 
 Clojure follows [clj-mutate](https://github.com/unclebob/clj-mutate). Go follows [mutate4go](https://github.com/unclebob/mutate4go). Java follows [mutate4java](https://github.com/unclebob/mutate4java). TypeScript, Rust, and Python use the same decisions as Java, spelled in that language. Function names and namespaces come from [crapper](https://github.com/IlyaKochetov/crapper), which is what uml-viewer joins to `.metrics/crap.edn`.
 
@@ -35,7 +44,6 @@ Exit `0` when every executed mutant was killed. Exit `2` when the baseline tests
 
 ## PHP, Drupal and PostgreSQL
 
-Use [this Crapper fork](https://github.com/IlyaKochetov/crapper) alongside Mutator.
 For an existing virtual environment, refresh the parsers with `.venv/bin/python -m pip install -e .`.
 
 ```sh
